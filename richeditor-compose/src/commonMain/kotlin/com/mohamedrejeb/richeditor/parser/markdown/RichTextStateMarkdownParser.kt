@@ -12,6 +12,7 @@ import com.mohamedrejeb.richeditor.model.RichSpan
 import com.mohamedrejeb.richeditor.model.RichSpanStyle
 import com.mohamedrejeb.richeditor.model.RichTextState
 import com.mohamedrejeb.richeditor.paragraph.RichParagraph
+import com.mohamedrejeb.richeditor.paragraph.type.Checklist
 import com.mohamedrejeb.richeditor.paragraph.type.ConfigurableListLevel
 import com.mohamedrejeb.richeditor.paragraph.type.DefaultParagraph
 import com.mohamedrejeb.richeditor.paragraph.type.OrderedList
@@ -395,6 +396,23 @@ internal object RichTextStateMarkdownParser : RichTextStateParser<String> {
             richParagraphList.removeAt(i)
         }
 
+        // Detect GFM task list items: "- [ ] text" or "- [x] text"
+        richParagraphList.forEach { paragraph ->
+            if (paragraph.type !is UnorderedList) return@forEach
+            val firstChild = paragraph.children.firstOrNull() ?: return@forEach
+            val text = firstChild.text
+            when {
+                text.startsWith("[ ] ") -> {
+                    paragraph.type = Checklist(isChecked = false)
+                    firstChild.text = text.removePrefix("[ ] ")
+                }
+                text.startsWith("[x] ") || text.startsWith("[X] ") -> {
+                    paragraph.type = Checklist(isChecked = true)
+                    firstChild.text = text.drop(4)
+                }
+            }
+        }
+
         return RichTextState(
             initialRichParagraphList = richParagraphList,
         )
@@ -454,7 +472,7 @@ internal object RichTextStateMarkdownParser : RichTextStateParser<String> {
     }
 
     private fun ParagraphType.isList(): Boolean =
-        this is OrderedList || this is UnorderedList
+        this is OrderedList || this is UnorderedList || this is Checklist
 
     @OptIn(ExperimentalRichTextApi::class)
     private fun decodeRichSpanToMarkdown(
@@ -525,6 +543,9 @@ internal object RichTextStateMarkdownParser : RichTextStateParser<String> {
 
             is UnorderedList ->
                 append("  ".repeat(type.level - 1) + "- ")
+
+            is Checklist ->
+                append(if (type.isChecked) "- [x] " else "- [ ] ")
 
             else ->
                 Unit

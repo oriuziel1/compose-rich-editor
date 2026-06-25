@@ -9,6 +9,7 @@ import com.mohamedrejeb.ksoup.html.parser.KsoupHtmlParser
 import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
 import com.mohamedrejeb.richeditor.model.*
 import com.mohamedrejeb.richeditor.paragraph.RichParagraph
+import com.mohamedrejeb.richeditor.paragraph.type.Checklist
 import com.mohamedrejeb.richeditor.paragraph.type.DefaultParagraph
 import com.mohamedrejeb.richeditor.paragraph.type.OrderedList
 import com.mohamedrejeb.richeditor.paragraph.type.ParagraphType
@@ -40,6 +41,8 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
         // Tracks the explicit start value per list level (from <ol start="N">).
         // Only set when start != 1. Used to propagate startFrom to the first OrderedList item.
         val orderedListStartValues = mutableMapOf<Int, Int>()
+        // Tracks which list nesting levels are task-lists (<ul class="task-list">).
+        val taskListLevels = mutableSetOf<Int>()
 
         val handler = KsoupHtmlHandler
             .Builder()
@@ -100,6 +103,9 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
                             orderedListStartValues[currentListLevel] = startAttr
                         }
                     }
+                    if (name == "ul" && attributes["class"] == "task-list") {
+                        taskListLevels.add(currentListLevel)
+                    }
                     return@onOpenTag
                 }
 
@@ -139,7 +145,8 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
                     isCurrentRichParagraphBlank
 
                 if (isFirstLiInBlankParagraph) {
-                    val paragraphType = encodeHtmlElementToRichParagraphType(lastOpenedTag!!, currentListLevel, orderedListCounters, orderedListStartValues)
+                    val paragraphType = encodeHtmlElementToRichParagraphType(lastOpenedTag!!, currentListLevel, orderedListCounters, orderedListStartValues, taskListLevels)
+                    if (paragraphType is Checklist && attributes["data-checked"] == "true") paragraphType.isChecked = true
                     currentRichParagraph.type = paragraphType
 
                     val cssParagraphStyle = CssEncoder.parseCssStyleMapToParagraphStyle(cssStyleMap, attributes)
@@ -157,9 +164,11 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
                     val paragraphType: ParagraphType =
                         if (isFirstLiInBlankParagraph)
                             currentRichParagraph.type
-                        else if (name == "li" && lastOpenedTag != null)
-                            encodeHtmlElementToRichParagraphType(lastOpenedTag, currentListLevel, orderedListCounters, orderedListStartValues)
-                        else
+                        else if (name == "li" && lastOpenedTag != null) {
+                            val pt = encodeHtmlElementToRichParagraphType(lastOpenedTag, currentListLevel, orderedListCounters, orderedListStartValues, taskListLevels)
+                            if (pt is Checklist && attributes["data-checked"] == "true") pt.isChecked = true
+                            pt
+                        } else
                             DefaultParagraph()
 
                     val cssParagraphStyle = CssEncoder.parseCssStyleMapToParagraphStyle(cssStyleMap, attributes)
@@ -307,6 +316,7 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
                         orderedListCounters.remove(currentListLevel)
                         orderedListStartValues.remove(currentListLevel)
                     }
+                    taskListLevels.remove(currentListLevel)
                     currentListLevel = (currentListLevel - 1).coerceAtLeast(0)
                     return@onCloseTag
                 }
@@ -392,11 +402,13 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
             val paragraphLevel =
                 if (richParagraphType is ConfigurableListLevel)
                     richParagraphType.level
+                else if (richParagraphType is Checklist)
+                    1
                 else
                     0
 
-            val isParagraphList = paragraphGroupTagName in listOf("ol", "ul")
-            val isLastParagraphList = lastParagraphGroupTagName in listOf("ol", "ul")
+            val isParagraphList = paragraphGroupTagName in listOf("ol", "ul", "task-list")
+            val isLastParagraphList = lastParagraphGroupTagName in listOf("ol", "ul", "task-list")
 
             fun isCloseParagraphGroup(): Boolean {
                 if (!isLastParagraphList)
@@ -447,12 +459,13 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
 
             if (isCloseAllOpenedTags()) {
                 openedListTagNames.fastForEachReversed {
-                    builder.append("</$it>")
+                    builder.append("</${if (it == "task-list") "ul" else it}>")
                 }
                 openedListTagNames.clear()
             } else if (isCloseParagraphGroup()) {
                 // Close last paragraph group tag
-                builder.append("</$lastParagraphGroupTagName>")
+                val closeTagName = if (lastParagraphGroupTagName == "task-list") "ul" else lastParagraphGroupTagName
+                builder.append("</$closeTagName>")
                 openedListTagNames.removeLastOrNull()
 
                 // We can move from nested level: 3 to nested level: 1,
@@ -463,17 +476,20 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
                 ) {
                     repeat(lastParagraphGroupLevel - paragraphLevel) {
                         openedListTagNames.removeLastOrNull()?.let {
-                            builder.append("</$it>")
+                            builder.append("</${if (it == "task-list") "ul" else it}>")
                         }
                     }
                 }
             }
 
             if (isOpenParagraphGroup()) {
-                if (paragraphGroupTagName == "ol" && richParagraphType is OrderedList && richParagraphType.startFrom > 1) {
-                    builder.append("<ol start=\"${richParagraphType.startFrom}\">")
-                } else {
-                    builder.append("<$paragraphGroupTagName>")
+                when {
+                    paragraphGroupTagName == "ol" && richParagraphType is OrderedList && richParagraphType.startFrom > 1 ->
+                        builder.append("<ol start=\"${richParagraphType.startFrom}\">")
+                    paragraphGroupTagName == "task-list" ->
+                        builder.append("<ul class=\"task-list\">")
+                    else ->
+                        builder.append("<$paragraphGroupTagName>")
                 }
                 openedListTagNames.add(paragraphGroupTagName)
             }
@@ -500,7 +516,7 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
             } else {
                 // Create paragraph tag name
                 val paragraphTagName =
-                    if (paragraphGroupTagName == "ol" || paragraphGroupTagName == "ul") "li"
+                    if (paragraphGroupTagName in listOf("ol", "ul", "task-list")) "li"
                     else paragraphGroupTagName
 
                 // If this paragraph carries a heading, the <hN> tag is meant to imply the
@@ -530,6 +546,9 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
 
                     // Append paragraph opening tag
                     builder.append("<$paragraphTagName")
+                    if (richParagraphType is Checklist) {
+                        builder.append(" data-checked=\"${richParagraphType.isChecked}\"")
+                    }
                     if (paragraphCss.isNotBlank()) builder.append(" style=\"$paragraphCss\"")
                     builder.append(">")
 
@@ -559,7 +578,7 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
 
         // Close the remaining list tags
         openedListTagNames.fastForEachReversed {
-            builder.append("</$it>")
+            builder.append("</${if (it == "task-list") "ul" else it}>")
         }
         openedListTagNames.clear()
 
@@ -737,9 +756,10 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
         listLevel: Int,
         orderedListCounters: MutableMap<Int, Int>,
         orderedListStartValues: MutableMap<Int, Int>,
+        taskListLevels: Set<Int> = emptySet(),
     ): ParagraphType {
         return when (tagName) {
-            "ul" -> UnorderedList(initialLevel = listLevel)
+            "ul" -> if (listLevel in taskListLevels) Checklist() else UnorderedList(initialLevel = listLevel)
             "ol" -> {
                 val number = orderedListCounters[listLevel] ?: 1
                 orderedListCounters[listLevel] = number + 1
@@ -757,12 +777,14 @@ internal object RichTextStateHtmlParser : RichTextStateParser<String> {
 
     /**
      * Decodes HTML elements from [RichParagraph].
+     * Returns an internal group tag name — "task-list" for Checklist, "ul", "ol", or a heading/paragraph tag.
      */
     private fun decodeHtmlElementFromRichParagraph(
         richParagraph: RichParagraph,
     ): String {
         val paragraphType = richParagraph.type
         return when (paragraphType) {
+            is Checklist -> "task-list"
             is UnorderedList -> "ul"
             is OrderedList -> "ol"
             else -> richParagraph.headingStyle.htmlTag ?: "p"

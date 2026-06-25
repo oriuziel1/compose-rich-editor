@@ -111,6 +111,10 @@ public fun BasicRichText(
                 .pointerInput(state, effectiveTokenClick) {
                     detectTapGestures(
                         onTap = { offset ->
+                            if (state.isChecklistToggle(offset)) {
+                                state.toggleChecklistItemByOffset(offset)
+                                return@detectTapGestures
+                            }
                             val token = state.getTokenByOffset(offset)
                             if (token != null && effectiveTokenClick != null) {
                                 effectiveTokenClick.invoke(token, offset)
@@ -125,7 +129,8 @@ public fun BasicRichText(
                             }
                         },
                         consumeDown = { offset ->
-                            state.isLink(offset) ||
+                            state.isChecklistToggle(offset) ||
+                                state.isLink(offset) ||
                                 (effectiveTokenClick != null && state.isToken(offset))
                         },
                     )

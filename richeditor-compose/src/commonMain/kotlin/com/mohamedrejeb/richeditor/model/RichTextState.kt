@@ -504,7 +504,9 @@ public class RichTextState internal constructor(
         private set
     public var isOrderedList: Boolean by mutableStateOf(currentRichParagraphType is OrderedList)
         private set
-    public var isList: Boolean by mutableStateOf(isUnorderedList || isOrderedList)
+    public var isChecklist: Boolean by mutableStateOf(currentRichParagraphType is Checklist)
+        private set
+    public var isList: Boolean by mutableStateOf(isUnorderedList || isOrderedList || isChecklist)
         private set
     public var canIncreaseListLevel: Boolean by mutableStateOf(false)
         private set
@@ -1359,6 +1361,41 @@ public class RichTextState internal constructor(
         }
     }
 
+    public fun toggleChecklist(): Unit = recordHistory(CommitTrigger.Structural) {
+        val paragraphs = getRichParagraphListByTextRange(selection)
+        if (paragraphs.isEmpty())
+            return@recordHistory
+        val isFirstParagraphChecklist = paragraphs.first().type is Checklist
+        paragraphs.fastForEach { paragraph ->
+            if (isFirstParagraphChecklist)
+                removeChecklist(paragraph)
+            else
+                addChecklist(paragraph)
+        }
+    }
+
+    public fun addChecklist(): Unit = recordHistory(CommitTrigger.Structural) {
+        val paragraphs = getRichParagraphListByTextRange(selection)
+        paragraphs.fastForEach { paragraph ->
+            addChecklist(paragraph)
+        }
+    }
+
+    public fun removeChecklist(): Unit = recordHistory(CommitTrigger.Structural) {
+        val paragraphs = getRichParagraphListByTextRange(selection)
+        paragraphs.fastForEach { paragraph ->
+            removeChecklist(paragraph)
+        }
+    }
+
+    public fun toggleCurrentChecklistItem(): Unit = recordHistory(CommitTrigger.Structural) {
+        val richParagraph = getRichParagraphByTextIndex(selection.min - 1) ?: return@recordHistory
+        val checklistType = richParagraph.type as? Checklist ?: return@recordHistory
+        val newType = checklistType.copy() as Checklist
+        newType.isChecked = !checklistType.isChecked
+        updateParagraphType(paragraph = richParagraph, newType = newType)
+    }
+
     /**
      * Increase the level of the current selected lists.
      *
@@ -1647,6 +1684,28 @@ public class RichTextState internal constructor(
         if (paragraph.type !is UnorderedList)
             return
 
+        resetParagraphType(paragraph = paragraph)
+    }
+
+    private fun addChecklist(paragraph: RichParagraph) {
+        if (paragraph.type is Checklist) return
+
+        val index = richParagraphList.indexOf(paragraph)
+        if (index == -1) return
+
+        val newType = Checklist(config = config)
+
+        updateTextFieldValue(
+            newTextFieldValue = updateParagraphType(
+                paragraph = paragraph,
+                newType = newType,
+                textFieldValue = textFieldValue,
+            )
+        )
+    }
+
+    private fun removeChecklist(paragraph: RichParagraph) {
+        if (paragraph.type !is Checklist) return
         resetParagraphType(paragraph = paragraph)
     }
 
@@ -3074,7 +3133,7 @@ public class RichTextState internal constructor(
                     config.exitListOnEmptyItem &&
                     isSelectionAtNewRichSpan &&
                     richSpan.paragraph.isEmpty() &&
-                    richSpan.paragraph.type is ConfigurableListLevel
+                    (richSpan.paragraph.type is ConfigurableListLevel || richSpan.paragraph.type is Checklist)
                 ) {
                     // Exit list by removing list formatting
                     tempTextFieldValue = updateParagraphType(
@@ -4014,7 +4073,8 @@ public class RichTextState internal constructor(
                         ?: RichParagraph.DefaultParagraphStyle
             isUnorderedList = richParagraph?.type is UnorderedList
             isOrderedList = richParagraph?.type is OrderedList
-            isList = isUnorderedList || isOrderedList
+            isChecklist = richParagraph?.type is Checklist
+            isList = isUnorderedList || isOrderedList || isChecklist
             canIncreaseListLevel = richParagraph?.let { canIncreaseListLevel(listOf(it)) } == true
             canDecreaseListLevel = richParagraph?.let { canDecreaseListLevel(listOf(it)) } == true
         } else {
@@ -4029,7 +4089,8 @@ public class RichTextState internal constructor(
 
             isUnorderedList = richParagraphList.all { it.type is UnorderedList }
             isOrderedList = richParagraphList.all { it.type is OrderedList }
-            isList = richParagraphList.all { it.type is UnorderedList || it.type is OrderedList }
+            isChecklist = richParagraphList.all { it.type is Checklist }
+            isList = richParagraphList.all { it.type is UnorderedList || it.type is OrderedList || it.type is Checklist }
             canIncreaseListLevel = canIncreaseListLevel(richParagraphList)
             canDecreaseListLevel = canDecreaseListLevel(richParagraphList)
         }
@@ -4214,6 +4275,29 @@ public class RichTextState internal constructor(
         }
         return null
     }
+
+    internal fun getChecklistParagraphByOffset(offset: Offset): RichParagraph? {
+        val layoutResult = this.textLayoutResult ?: return null
+        val position = layoutResult.getOffsetForPosition(offset)
+        // getRichSpanByOffset updates startRichSpan.textRange as a side effect
+        val richSpan = getRichSpanByOffset(offset) ?: return null
+        val paragraph = richSpan.paragraph
+        if (paragraph.type !is Checklist) return null
+        val startSpan = paragraph.type.startRichSpan
+        return if (position >= startSpan.textRange.min && position < startSpan.textRange.max) paragraph else null
+    }
+
+    internal fun isChecklistToggle(offset: Offset): Boolean =
+        getChecklistParagraphByOffset(offset) != null
+
+    internal fun toggleChecklistItemByOffset(offset: Offset): Unit =
+        recordHistory(CommitTrigger.Structural) {
+            val paragraph = getChecklistParagraphByOffset(offset) ?: return@recordHistory
+            val oldType = paragraph.type as Checklist
+            val newType = oldType.copy() as Checklist
+            newType.isChecked = !oldType.isChecked
+            updateParagraphType(paragraph = paragraph, newType = newType)
+        }
 
     /**
      * Adjusts the [selection] to the [pressPosition].
