@@ -245,6 +245,29 @@ public fun BasicRichTextEditor(
         }
     }
 
+    // Handle checklist toggle: detect tap on the ☐/☑ prefix and toggle the item.
+    LaunchedEffect(interactionSource, contentPadding) {
+        var pendingToggleOffset: Offset? = null
+        interactionSource.interactions.collect { interaction ->
+            val topPadding = with(density) { contentPadding.calculateTopPadding().toPx() }
+            val startPadding = with(density) { contentPadding.calculateStartPadding(layoutDirection).toPx() }
+            when (interaction) {
+                is PressInteraction.Press -> {
+                    val adjusted = Offset(
+                        x = interaction.pressPosition.x - startPadding,
+                        y = interaction.pressPosition.y - topPadding,
+                    )
+                    pendingToggleOffset = if (state.isChecklistToggle(adjusted)) adjusted else null
+                }
+                is PressInteraction.Release -> {
+                    pendingToggleOffset?.let { state.toggleChecklistItemByOffset(it) }
+                    pendingToggleOffset = null
+                }
+                is PressInteraction.Cancel -> pendingToggleOffset = null
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalClipboard provides richClipboardManager) {
         // Capture position on the innerTextField (the actual text content composable),
         // not on the outer BasicTextField, so trigger-suggestion popups can anchor

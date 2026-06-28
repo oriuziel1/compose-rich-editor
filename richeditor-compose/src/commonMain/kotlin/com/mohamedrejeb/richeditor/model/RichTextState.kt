@@ -1687,7 +1687,7 @@ public class RichTextState internal constructor(
         resetParagraphType(paragraph = paragraph)
     }
 
-    private fun addChecklist(paragraph: RichParagraph) {
+    internal fun addChecklist(paragraph: RichParagraph) {
         if (paragraph.type is Checklist) return
 
         val index = richParagraphList.indexOf(paragraph)
@@ -1704,7 +1704,7 @@ public class RichTextState internal constructor(
         )
     }
 
-    private fun removeChecklist(paragraph: RichParagraph) {
+    internal fun removeChecklist(paragraph: RichParagraph) {
         if (paragraph.type !is Checklist) return
         resetParagraphType(paragraph = paragraph)
     }
@@ -4293,6 +4293,16 @@ public class RichTextState internal constructor(
     internal fun toggleChecklistItemByOffset(offset: Offset): Unit =
         recordHistory(CommitTrigger.Structural) {
             val paragraph = getChecklistParagraphByOffset(offset) ?: return@recordHistory
+            val oldType = paragraph.type as Checklist
+            val newType = oldType.copy() as Checklist
+            newType.isChecked = !oldType.isChecked
+            updateParagraphType(paragraph = paragraph, newType = newType)
+        }
+
+    internal fun toggleChecklistById(id: String): Unit =
+        recordHistory(CommitTrigger.Structural) {
+            val paragraph = richParagraphList.firstOrNull { (it.type as? Checklist)?.id == id }
+                ?: return@recordHistory
             val oldType = paragraph.type as Checklist
             val newType = oldType.copy() as Checklist
             newType.isChecked = !oldType.isChecked

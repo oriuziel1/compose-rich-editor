@@ -10,6 +10,7 @@ import com.mohamedrejeb.richeditor.model.DefaultListIndent
 import com.mohamedrejeb.richeditor.model.RichSpan
 import com.mohamedrejeb.richeditor.model.RichTextConfig
 import com.mohamedrejeb.richeditor.paragraph.RichParagraph
+import kotlin.random.Random
 
 @OptIn(ExperimentalRichTextApi::class)
 internal class Checklist private constructor(
@@ -17,6 +18,7 @@ internal class Checklist private constructor(
     startTextWidth: TextUnit = 0.sp,
     initialIsChecked: Boolean = false,
     initialPrefixAlignment: ListPrefixAlignment = ListPrefixAlignment.End,
+    internal val id: String = "checklist-${Random.nextLong().toULong().toString(16)}",
 ) : ParagraphType, ConfigurableStartTextWidth {
 
     constructor(
@@ -101,10 +103,12 @@ internal class Checklist private constructor(
             startTextWidth = startTextWidth,
             initialIsChecked = false,
             initialPrefixAlignment = prefixAlignment,
+            // intentionally no id — each new paragraph gets a fresh stable identity
         )
 
     override fun copy(): ParagraphType =
         Checklist(
+            id = id,
             initialIndent = indent,
             startTextWidth = startTextWidth,
             initialIsChecked = isChecked,
