@@ -2125,6 +2125,9 @@ public class RichTextState internal constructor(
                 adjustSelection(lastPressPosition, newTextFieldValue.selection)
                 return
             }
+            val clamped = clampSelectionOutOfPrefixes(tempTextFieldValue.selection)
+            if (clamped != tempTextFieldValue.selection)
+                tempTextFieldValue = tempTextFieldValue.copy(selection = clamped)
         }
 
         // Update text field value
@@ -2372,7 +2375,11 @@ public class RichTextState internal constructor(
                 }
 
                 withStyle(richParagraph.paragraphStyle.merge(richParagraph.type.getStyle(config))) {
-                    withStyle(richParagraph.getListMarkerSpanStyle(config.listMarkerStyleBehavior)) {
+                    val prefixStyle = if (richParagraph.type is Checklist)
+                        SpanStyle(color = Color.Transparent)
+                    else
+                        richParagraph.getListMarkerSpanStyle(config.listMarkerStyleBehavior)
+                    withStyle(prefixStyle) {
                         append(richParagraph.type.startText)
                     }
                     val richParagraphStartTextLength = richParagraph.type.startText.length
@@ -4432,10 +4439,11 @@ public class RichTextState internal constructor(
                 )
             )
         } else if (newSelection != null) {
-            // Ensure newSelection is within valid bounds
-            val adjustedSelection = TextRange(
-                newSelection.start.coerceIn(0, textLength),
-                newSelection.end.coerceIn(0, textLength)
+            val adjustedSelection = clampSelectionOutOfPrefixes(
+                TextRange(
+                    newSelection.start.coerceIn(0, textLength),
+                    newSelection.end.coerceIn(0, textLength),
+                )
             )
             updateTextFieldValue(
                 textFieldValue.copy(
@@ -4443,6 +4451,21 @@ public class RichTextState internal constructor(
                 )
             )
         }
+    }
+
+    private fun clampSelectionOutOfPrefixes(selection: TextRange): TextRange {
+        val clampedStart = clampOffsetOutOfPrefixes(selection.start)
+        val clampedEnd = if (selection.collapsed) clampedStart else clampOffsetOutOfPrefixes(selection.end)
+        return TextRange(clampedStart, clampedEnd)
+    }
+
+    private fun clampOffsetOutOfPrefixes(offset: Int): Int {
+        for (paragraph in richParagraphList) {
+            val startRange = paragraph.type.startRichSpan.textRange
+            if (startRange.length == 0) continue
+            if (offset in startRange.min until startRange.max) return startRange.max
+        }
+        return offset
     }
 
     private var registerLastPressPositionJob: Job? = null
@@ -4907,7 +4930,10 @@ public class RichTextState internal constructor(
             richParagraphList.fastForEachIndexed { i, richParagraph ->
                 withStyle(richParagraph.paragraphStyle.merge(richParagraph.type.getStyle(config))) {
                     withStyle(
-                        richParagraph.getListMarkerSpanStyle(config.listMarkerStyleBehavior)
+                        if (richParagraph.type is Checklist)
+                            SpanStyle(color = Color.Transparent)
+                        else
+                            richParagraph.getListMarkerSpanStyle(config.listMarkerStyleBehavior)
                     ) {
                         append(richParagraph.type.startText)
                     }

@@ -3,8 +3,10 @@ package com.mohamedrejeb.richeditor.ui
 import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -245,28 +247,8 @@ public fun BasicRichTextEditor(
         }
     }
 
-    // Handle checklist toggle: detect tap on the ☐/☑ prefix and toggle the item.
-    LaunchedEffect(interactionSource, contentPadding) {
-        var pendingToggleOffset: Offset? = null
-        interactionSource.interactions.collect { interaction ->
-            val topPadding = with(density) { contentPadding.calculateTopPadding().toPx() }
-            val startPadding = with(density) { contentPadding.calculateStartPadding(layoutDirection).toPx() }
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    val adjusted = Offset(
-                        x = interaction.pressPosition.x - startPadding,
-                        y = interaction.pressPosition.y - topPadding,
-                    )
-                    pendingToggleOffset = if (state.isChecklistToggle(adjusted)) adjusted else null
-                }
-                is PressInteraction.Release -> {
-                    pendingToggleOffset?.let { state.toggleChecklistItemByOffset(it) }
-                    pendingToggleOffset = null
-                }
-                is PressInteraction.Cancel -> pendingToggleOffset = null
-            }
-        }
-    }
+    val topPaddingPx = with(density) { contentPadding.calculateTopPadding().toPx() }
+    val startPaddingPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).toPx() }
 
     CompositionLocalProvider(LocalClipboard provides richClipboardManager) {
         // Capture position on the innerTextField (the actual text content composable),
@@ -290,77 +272,86 @@ public fun BasicRichTextEditor(
                 }
             }
 
-        BasicTextField(
-            value = state.textFieldValue,
-            onValueChange = {
-                if (readOnly) return@BasicTextField
-                if (it.text.length > maxLength) return@BasicTextField
+        Box(modifier = modifier) {
+            BasicTextField(
+                value = state.textFieldValue,
+                onValueChange = {
+                    if (readOnly) return@BasicTextField
+                    if (it.text.length > maxLength) return@BasicTextField
 
-                state.onTextFieldValueChange(it)
-            },
-            modifier = modifier
-                .onFocusChanged { focusState ->
-                    state.isFocused = focusState.isFocused
-                }
-                .onPreviewKeyEvent { event ->
-                    if (readOnly)
-                        return@onPreviewKeyEvent false
+                    state.onTextFieldValueChange(it)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { focusState ->
+                        state.isFocused = focusState.isFocused
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (readOnly)
+                            return@onPreviewKeyEvent false
 
-                    state.onPreviewKeyEvent(event)
-                }
-                .drawRichSpanStyle(
-                    richTextState = state,
-                    topPadding = with(density) { contentPadding.calculateTopPadding().toPx() },
-                    startPadding = with(density) { contentPadding.calculateStartPadding(layoutDirection).toPx() },
-                )
-                .then(
-                    if (!readOnly)
-                        Modifier
-                    else
-                        Modifier.focusProperties { canFocus = false }
-                )
-                .then(
-                    if (singleParagraph)
-                        Modifier
-                    else
-                        Modifier
-                            // Workaround for Desktop to fix a bug in BasicTextField where it doesn't select the correct text
-                            // when the text contains multiple paragraphs.
-                            .adjustTextIndicatorOffset(
-                                state = state,
-                                contentPadding = contentPadding,
-                                density = density,
-                                layoutDirection = layoutDirection,
-                                scope = rememberCoroutineScope()
-                            )
-                ),
-            enabled = enabled,
-            readOnly = readOnly,
-            textStyle = textStyle,
-            keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions,
-            singleLine = singleLine,
-            maxLines = maxLines,
-            minLines = minLines,
-            visualTransformation = if (enabled) {
-                state.visualTransformation
-            } else {
-                DisabledTextVisualTransformation(
-                    delegate = state.visualTransformation,
-                    disabledAlpha = DisabledStateAlpha,
-                )
-            },
-            onTextLayout = {
-                state.onTextLayout(
-                    textLayoutResult = it,
-                    density = density,
-                )
-                onTextLayout(it)
-            },
-            interactionSource = interactionSource,
-            cursorBrush = cursorBrush,
-            decorationBox = positionCapturingDecorationBox,
-        )
+                        state.onPreviewKeyEvent(event)
+                    }
+                    .drawRichSpanStyle(
+                        richTextState = state,
+                        topPadding = topPaddingPx,
+                        startPadding = startPaddingPx,
+                    )
+                    .then(
+                        if (!readOnly)
+                            Modifier
+                        else
+                            Modifier.focusProperties { canFocus = false }
+                    )
+                    .then(
+                        if (singleParagraph)
+                            Modifier
+                        else
+                            Modifier
+                                // Workaround for Desktop to fix a bug in BasicTextField where it doesn't select the correct text
+                                // when the text contains multiple paragraphs.
+                                .adjustTextIndicatorOffset(
+                                    state = state,
+                                    contentPadding = contentPadding,
+                                    density = density,
+                                    layoutDirection = layoutDirection,
+                                    scope = rememberCoroutineScope()
+                                )
+                    ),
+                enabled = enabled,
+                readOnly = readOnly,
+                textStyle = textStyle,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                minLines = minLines,
+                visualTransformation = if (enabled) {
+                    state.visualTransformation
+                } else {
+                    DisabledTextVisualTransformation(
+                        delegate = state.visualTransformation,
+                        disabledAlpha = DisabledStateAlpha,
+                    )
+                },
+                onTextLayout = {
+                    state.onTextLayout(
+                        textLayoutResult = it,
+                        density = density,
+                    )
+                    onTextLayout(it)
+                },
+                interactionSource = interactionSource,
+                cursorBrush = cursorBrush,
+                decorationBox = positionCapturingDecorationBox,
+            )
+
+            ChecklistCheckboxOverlay(
+                state = state,
+                topPaddingPx = topPaddingPx,
+                startPaddingPx = startPaddingPx,
+            )
+        }
     }
 }
 
